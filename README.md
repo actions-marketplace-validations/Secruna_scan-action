@@ -37,11 +37,14 @@ jobs:
       - uses: actions/checkout@<full commit SHA> # vX.Y.Z
         with:
           persist-credentials: false
-      - uses: secruna/scan-action@<full commit SHA> # v0.1.6
+      - uses: secruna/scan-action@<full commit SHA> # v0.1.7
         with:
           fail-on: high
           upload-sarif: true
 ```
+
+Replace `<full commit SHA>` with the 40-character commit SHA of the action tag in the comment, not with the
+`secruna` version: the action tag `v0.X.Y` installs `secruna` 0.X.Y.
 
 ## Inputs
 
@@ -53,7 +56,7 @@ jobs:
 | `baseline` | empty | Baseline file (`--baseline`) |
 | `upload-sarif` | `false` | `true` uploads the SARIF file with `github/codeql-action/upload-sarif`; needs `format` to include `sarif` |
 | `sarif-category` | `secruna-scan` | Category of the upload and prefix of `automationDetails.id` |
-| `version` | `0.1.6` | Secruna release; it must be listed in the action's `checksums.txt` |
+| `version` | `0.1.7` | Secruna release; it must be listed in the action's `checksums.txt` |
 | `args` | empty | Extra arguments for `secruna scan`, for example `--skip-rule SCN-704` |
 
 Every input reaches the scripts as an environment variable. `path` and `args` are split into words at blanks,
