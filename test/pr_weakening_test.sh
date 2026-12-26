@@ -79,17 +79,19 @@ commit() { g "$repo" add -A && g "$repo" commit -q -m "$1"; } # commit MESSAGE
 base_commit() { commit base && base=$(g "$repo" rev-parse HEAD); }
 
 # run NAME EVENT BASE_SHA [INPUT=VALUE...]: every step of action.yml in repo, as a runner on EVENT
-# would run it; on workflow_run the base comes from the event's pull_requests[0]. Sets steps,
-# json, md, log.
+# would run it; on workflow_run the base and the head come from the event's pull_requests[0]. The
+# head of the event is pr_head, by default the commit checked out in repo. Sets steps, json, md, log.
 run() {
-	local name=$1 event=$2 sha=$3 pr_sha=$3 run_sha=""
+	local name=$1 event=$2 sha=$3 pr_sha=$3 run_sha="" head_sha run_head=""
 	shift 3
-	[[ $event != workflow_run ]] || { pr_sha="" run_sha=$sha; }
+	head_sha=${pr_head-$(g "$repo" rev-parse HEAD)}
+	[[ $event != workflow_run ]] || { pr_sha="" run_sha=$sha run_head=$head_sha head_sha=""; }
 	local temp="$work/$name/temp"
 	mkdir -p "$temp" && : >"$work/$name/summary"
 	(cd "$repo" && env -i PATH="$PATH" HOME="$work" LC_ALL=C GIT_CONFIG_NOSYSTEM=1 RUNNER_TEMP="$temp" \
 		GITHUB_STEP_SUMMARY="$work/$name/summary" SECRUNA_BIN="$work/bin" RUN_ACTION_EVENT_NAME="$event" \
-		RUN_ACTION_BASE_SHA="$pr_sha" RUN_ACTION_RUN_BASE_SHA="$run_sha" bash "$here/run_action.sh" "$work/action" "$work/$name/run" format=json "$@" \
+		RUN_ACTION_BASE_SHA="$pr_sha" RUN_ACTION_RUN_BASE_SHA="$run_sha" \
+		RUN_ACTION_HEAD_SHA="$head_sha" RUN_ACTION_RUN_HEAD_SHA="$run_head" bash "$here/run_action.sh" "$work/action" "$work/$name/run" format=json "$@" \
 		>"$work/$name/log" 2>&1) || check "$name: run_action read action.yml" false
 	steps="$work/$name/run/steps" json="$temp/secruna/scan.json" log="$work/$name/log"
 	md="$work/$name/summary"
@@ -97,7 +99,8 @@ run() {
 step() { sed -n "s/^$1"$'\t'"//p" "$steps"; }
 # member NAME: the lines of the top-level array NAME of the JSON result (indent two).
 member() { awk -v k="  \"$1\": [" 'index($0, k) == 1 { on = 1; next } on && /^  []}]/ { exit } on' "$json"; }
-in_member() { member "$1" | grep -qF -- "$2"; } # in_member NAME TEXT
+# No pipe into grep -q: its early exit can kill member, which pipefail reports as "not found".
+in_member() { [[ $(member "$1") == *"$2"* ]]; } # in_member NAME TEXT
 # shellcheck disable=SC2317,SC2329 # invoked indirectly as the condition of check
 not_in_member() { ! in_member "$1" "$2"; }
 # Match the finding itself, not a rule_id nested in related findings.
@@ -151,6 +154,43 @@ run pr-baseline pull_request "$base" baseline=.secruna/baseline.json
 check "head baseline: the last step exits 1" [ "$(step 'Fail on findings')" = 1 ]
 check "head baseline: SCN-701 is reported" has_rule findings SCN-701
 check "head baseline: SCN-710 names the baseline" rule_at SCN-710 .secruna/baseline.json
+
+# 1d. The head adds the hook and a scan.yaml that hides it without suppress:, through the rule
+# selection or the walk. The push run is the control: there the file applies and hides the hook. On
+# the pull request it is not read: the hook is reported and SCN-710 names the file.
+weaken() { # weaken NAME YAML
+	make_repo "pr-$1"
+	base_commit
+	put "$repo/.claude/settings.json" "$hook"
+	put "$repo/.secruna/scan.yaml" "schema: secruna.scan-config/v1
+$2"
+	commit head
+	run "push-$1" push ""
+	check "head $1, push: the last step exits 0" [ "$(step 'Fail on findings')" = 0 ]
+	check "head $1, push: SCN-701 is hidden" no_rule findings SCN-701
+	run "pr-$1" pull_request "$base"
+	check "head $1: the last step exits 1" [ "$(step 'Fail on findings')" = 1 ]
+	check "head $1: SCN-701 is reported" rule_at SCN-701 .claude/settings.json
+	check "head $1: SCN-101 is reported" rule_at SCN-101 .claude/settings.json
+	check "head $1: SCN-710 names .secruna/scan.yaml" rule_at SCN-710 .secruna/scan.yaml
+}
+weaken rules.exclude 'rules:
+  exclude: [SCN-701, SCN-101]'
+weaken rules.include 'rules:
+  include: [SCN-601]'
+weaken walk.exclude_paths "walk:
+  exclude_paths: ['.claude/**']"
+
+# 1e. rules.min_severity: critical in the head would hide SCN-710 (high) itself: it is not read either.
+make_repo pr-min-severity
+base_commit
+put "$repo/.secruna/scan.yaml" "schema: secruna.scan-config/v1
+rules:
+  min_severity: critical"
+commit head
+run pr-min-severity pull_request "$base"
+check "head min_severity: the last step exits 1" [ "$(step 'Fail on findings')" = 1 ]
+check "head min_severity: SCN-710 names .secruna/scan.yaml" rule_at SCN-710 .secruna/scan.yaml
 
 # 2. The suppression is already on the base branch: it is honoured and listed with its reason.
 make_repo pr-base-suppression
@@ -225,6 +265,42 @@ run allow-workflow_run-no-base workflow_run "" allow-privileged-trigger=true
 check "allowed workflow_run without a base: the Scan step exits 2" [ "$(step Scan)" = 2 ]
 check "allowed workflow_run without a base: secruna did not run" [ ! -e "$json" ]
 
+# 3c. On an allowed privileged trigger the default checkout is the base branch, so a scan of it would
+# pass without the change: the action stops unless HEAD is the head of the pull request or a merge of it.
+make_repo privileged-checkout
+base_commit
+put "$repo/.claude/settings.json" "$hook"
+commit head
+tip=$(g "$repo" rev-parse HEAD)
+for event in pull_request_target workflow_run; do
+	g "$repo" checkout -q --detach "$base"
+	pr_head=$tip run "base-checkout-$event" "$event" "$base" allow-privileged-trigger=true
+	check "allowed $event, base checked out: the Scan step exits 2" [ "$(step Scan)" = 2 ]
+	check "allowed $event, base checked out: the last step exits 2" [ "$(step 'Fail on findings')" = 2 ]
+	check "allowed $event, base checked out: secruna did not run" [ ! -e "$json" ]
+	check "allowed $event, base checked out: the log says why" grep -qF 'is not the head of the pull request' "$log"
+	pr_head='' run "no-head-$event" "$event" "$base" allow-privileged-trigger=true
+	check "allowed $event, no head sha: the Scan step exits 2" [ "$(step Scan)" = 2 ]
+	check "allowed $event, no head sha: secruna did not run" [ ! -e "$json" ]
+	# A commit message that looks like a parent line is not a parent.
+	g "$repo" commit -q --allow-empty -m "decoy" -m "parent $tip"
+	pr_head=$tip run "decoy-$event" "$event" "$base" allow-privileged-trigger=true
+	check "allowed $event, decoy message: the Scan step exits 2" [ "$(step Scan)" = 2 ]
+	g "$repo" checkout -q --detach "$base"
+	g "$repo" merge -q --no-ff -m merge "$tip"
+	pr_head=$tip run "merge-checkout-$event" "$event" "$base" allow-privileged-trigger=true
+	check "allowed $event, merge checked out: the last step exits 1" [ "$(step 'Fail on findings')" = 1 ]
+	check "allowed $event, merge checked out: SCN-701 is reported" has_rule findings SCN-701
+done
+# The base in the workspace and the head in a directory of its own: the scanned path decides.
+g "$repo" checkout -q --detach "$base"
+g "$repo" worktree add -q --detach "$repo/pr" "$tip"
+pr_head=$tip run head-in-directory pull_request_target "$base" allow-privileged-trigger=true path=pr
+check "allowed pull_request_target, head in a directory: the last step exits 1" [ "$(step 'Fail on findings')" = 1 ]
+check "allowed pull_request_target, head in a directory: SCN-701 is reported" has_rule findings SCN-701
+pr_head=$tip run head-and-base pull_request_target "$base" allow-privileged-trigger=true path='pr .'
+check "allowed pull_request_target, one path is the base: the Scan step exits 2" [ "$(step Scan)" = 2 ]
+
 # 4. The head adds .secruna/rules/hide.yaml: the rules that run do not change, the hook is still
 # reported and SCN-710 names the file. Custom rules are Scan v0.2 (§4.13): this is a regression guard.
 make_repo pr-hide
@@ -254,6 +330,11 @@ check "no base sha: secruna did not run" [ ! -e "$json" ]
 run pr-missing-base pull_request 0123456789abcdef0123456789abcdef01234567
 check "missing base commit: the Scan step exits 2" [ "$(step Scan)" = 2 ]
 check "missing base commit: secruna did not run" [ ! -e "$json" ]
+
+# A baseline input that names no file is refused, never read as "no baseline".
+run pr-empty-baseline pull_request "$base" baseline=./
+check "baseline ./: the Scan step exits 2" [ "$(step Scan)" = 2 ]
+check "baseline ./: secruna did not run" [ ! -e "$json" ]
 
 if [[ $failed -ne 0 ]]; then
 	printf 'pr_weakening_test: FAILED\n'
