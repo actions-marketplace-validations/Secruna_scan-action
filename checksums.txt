@@ -1,8 +1,8 @@
-# SHA-256 digests of the secruna 0.1.8 release archives that this action tag may install
+# SHA-256 digests of the secruna 0.1.9 release archives that this action tag may install
 # (scan-engine.md §10.1): the lines of the release's checksums.txt, copied after its cosign
 # signature verified. install.sh refuses any version without lines here.
-05b3e2f65bf0b23a97bf2cb18a0577471c760bc1255fafa7e48add5c6cc8928b  secruna_0.1.8_darwin_amd64.tar.gz
-f14d9effa8495f870191e2b15f21fe8d199ab101aa03177779d053b6c266286d  secruna_0.1.8_darwin_arm64.tar.gz
-8f0450d88765718750d4030ba2331249bbfb49a8a0f6f69b443b1f8dee25c5d8  secruna_0.1.8_linux_amd64.tar.gz
-83a35257bf9a068fb9871050b1be934079e5c0e85ff91f06b40de5940010f2b8  secruna_0.1.8_linux_arm64.tar.gz
-4d9ba0db439f9c40648f04258b20938c607a63246f468a48ff2ff5b991df77ee  secruna_0.1.8_windows_amd64.zip
+e7c580d7411aaa8a97cf111a2b49067976a2a704f71bfdbca621adcf5eb584e6  secruna_0.1.9_darwin_amd64.tar.gz
+e44f94961343ce0166d1f312b7e67a75e9c91e922823fcc285d61ba113868a07  secruna_0.1.9_darwin_arm64.tar.gz
+73e8e2f99a4d29b7bd0e367a81ca4c913dc0c90e642c5be9ccd982e95d1e897f  secruna_0.1.9_linux_amd64.tar.gz
+7535c0ac43a40f74bcc47112d96420dab380ea47de27e505eab9225ec595b850  secruna_0.1.9_linux_arm64.tar.gz
+de29d40b82b3d1c061c3d4a3d392284bf22d47f18afe0c5b817c40a06cb0892b  secruna_0.1.9_windows_amd64.zip
